@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<title>VR Maşın Oyunu</title>
+<meta name="claude:search" content="WebXR ilə işləyən VR maşın sürmə oyunu. VR gözlükdə əlinizlə sükanı tutub döndürürsünüz, sürət qolunu irəli-geri itələyirsiniz. Əllər görünür, 4K keyfiyyət üçün yüksək render miqyası var. Klaviatura ilə də oynamaq olar. Quest, VR driving simulator."> 
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0b1018;--fg:#f3f6fb;--ac:#ff5a3c;color-scheme:dark}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--bg:#0b1018;--fg:#f3f6fb}}
+:root[data-theme="dark"]{--bg:#0b1018;--fg:#f3f6fb}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden}
+canvas{display:block}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(11,16,24,.72);padding:env(safe-area-inset-top,0px) 16px env(safe-area-inset-bottom,0px);text-align:center;box-sizing:border-box}
+h1{margin:0;font-size:28px}
+p{margin:0;max-width:440px;opacity:.85;font-size:15px;line-height:1.45}
+button{background:var(--ac);color:#fff;border:0;border-radius:12px;padding:14px 26px;font-size:17px;font-weight:600}
+button.s{background:#2a3446}
+button:disabled{opacity:.4}
+#ph{position:fixed;inset:0;background:#000;display:none;overflow:auto}
+.w{position:relative;width:100%}
+#v{width:100%;display:block}
+#o{position:absolute;left:0;top:0;width:100%;height:100%}
+#hint{padding:10px;background:#111;font-size:15px;text-align:center}
+#bar{display:flex;gap:6px;flex-wrap:wrap;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}
+#bar button{padding:10px 12px;font-size:14px}
+</style>
+</head>
+<body>
+<div id="ui">
+<h1>🏎️ VR Maşın</h1>
+<p>VR gözlükdə sükanı <b>çimdikləyərək (barmaq + baş barmaq)</b> və ya qrip düyməsi ilə tutun, sağa-sola fırladın. Sağdakı qolu tutub irəli itələyin – sürət artır, geri çəkin – azalır.</p>
+<button id="vr">VR-ə daxil ol</button>
+<button id="pc" class="s">Ekranda oyna (A/D, W/S)</button>
+<button id="phb" class="s">📱 Telefon rejimi (kamera ilə boşqab + pedallar)</button>
+<p id="msg" style="font-size:13px"></p>
+</div>
+<div id="ph"><div class="w" id="w"><video id="v" playsinline muted></video><canvas id="o"></canvas></div><div id="hint">Kameranı açın</div><div id="bar"><button id="bcam">Kameranı aç</button><button id="bcal" class="s">Rəngləri seç</button><button id="bzero" class="s">Sıfırla</button><button id="binv" class="s">Tərs</button><button id="bpart" class="s">Rejim: hamısı</button><button id="bvr" class="s">🥽 Gözlük rejimi</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const V3=THREE.Vector3,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const R=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
+R.setPixelRatio(Math.min(devicePixelRatio,2));R.setSize(innerWidth,innerHeight);
+R.xr.enabled=true;R.xr.setFramebufferScaleFactor(1.5); // 4K keyfiyyət üçün yüksək miqyas
+document.body.appendChild(R.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x87b8e8);scene.fog=new THREE.Fog(0x87b8e8,60,420);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.02,800);
+const dolly=new THREE.Group();dolly.add(camera);scene.add(dolly);camera.position.set(0,1.2,0);
+scene.add(new THREE.HemisphereLight(0xffffff,0x446644,.9));
+const sun=new THREE.DirectionalLight(0xffffff,.8);sun.position.set(30,60,20);scene.add(sun);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();R.setSize(innerWidth,innerHeight)});
+
+// Yol
+const cx=z=>Math.sin(z*.012)*30+Math.sin(z*.004)*60, L=8, N=70;
+function strip(w,y,ca,cb){
+ const g=new THREE.BufferGeometry(),pos=new Float32Array((N+1)*6),col=new Float32Array((N+1)*6),idx=[];
+ for(let i=0;i<N;i++){const a=2*i;idx.push(a,a+1,a+2,a+1,a+3,a+2)}
+ g.setIndex(idx);g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(col,3));
+ const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}));m.frustumCulled=false;scene.add(m);
+ const A=new THREE.Color(ca),B=new THREE.Color(cb);
+ return z0=>{const k0=Math.floor(z0/L);for(let i=0;i<=N;i++){const z=(k0-i)*L,x=cx(z),c=((k0-i)&1)?A:B,o=i*6;
+  pos.set([x-w/2,y,z,x+w/2,y,z],o);col.set([c.r,c.g,c.b,c.r,c.g,c.b],o)}
+  g.attributes.position.needsUpdate=true;g.attributes.color.needsUpdate=true}}
+const road=strip(12,.01,0x3a3d44,0x33363c),mid=strip(.3,.02,0xffffff,0x33363c),kerb=strip(13.4,0,0xd22,0xeee);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(2000,2000),new THREE.MeshLambertMaterial({color:0x3f8f4a}));
+ground.rotation.x=-Math.PI/2;ground.position.y=-.02;scene.add(ground);
+const trees=[];const tm=new THREE.MeshLambertMaterial({color:0x226a30}),bm=new THREE.MeshLambertMaterial({color:0x6b4a2b});
+function place(t,z){t.position.set(cx(z)+(Math.random()<.5?-1:1)*(8+Math.random()*16),0,z)}
+for(let i=0;i<40;i++){const t=new THREE.Group(),c=new THREE.Mesh(new THREE.ConeGeometry(1.6,5,8),tm),b=new THREE.Mesh(new THREE.CylinderGeometry(.25,.3,1.5,6),bm);
+ c.position.y=3.5;b.position.y=.75;t.add(c,b);place(t,-i*22);scene.add(t);trees.push(t)}
+
+// Kabin
+const cp=new THREE.Group();cp.position.set(0,.8,-.5);dolly.add(cp);
+const tilt=new THREE.Group();tilt.rotation.x=-.5;cp.add(tilt);
+const spin=new THREE.Group();tilt.add(spin);
+const dark=new THREE.MeshStandardMaterial({color:0x15181d,roughness:.6});
+spin.add(new THREE.Mesh(new THREE.TorusGeometry(.19,.018,12,40),dark));
+[[.38,.02,0,0],[.02,.19,0,-.095]].forEach(([w,h,x,y])=>{const s=new THREE.Mesh(new THREE.BoxGeometry(w,h,.02),dark);s.position.set(x,y,0);spin.add(s)});
+spin.add(Object.assign(new THREE.Mesh(new THREE.CylinderGeometry(.04,.04,.03,16),new THREE.MeshStandardMaterial({color:0xff5a3c})),{rotation:new THREE.Euler(Math.PI/2,0,0)}));
+const dash=new THREE.Mesh(new THREE.BoxGeometry(1.7,.25,.5),new THREE.MeshStandardMaterial({color:0x20242b}));dash.position.set(0,-.14,-.5);cp.add(dash);
+const hood=new THREE.Mesh(new THREE.BoxGeometry(1.6,.12,1.4),new THREE.MeshStandardMaterial({color:0xc2281d,metalness:.5,roughness:.35}));hood.position.set(0,-.12,-1.4);cp.add(hood);
+const hc=document.createElement('canvas');hc.width=512;hc.height=256;const hx=hc.getContext('2d'),ht=new THREE.CanvasTexture(hc);
+const hudM=new THREE.Mesh(new THREE.PlaneGeometry(.44,.22),new THREE.MeshBasicMaterial({map:ht}));hudM.position.set(0,.2,-.3);hudM.rotation.x=-.5;cp.add(hudM);
+const piv=new THREE.Group();piv.position.set(.5,-.12,.15);cp.add(piv);
+const stick=new THREE.Mesh(new THREE.CylinderGeometry(.012,.014,.3,8),new THREE.MeshStandardMaterial({color:0xaaaaaa}));stick.position.y=.15;piv.add(stick);
+const knob=new THREE.Mesh(new THREE.SphereGeometry(.035,16,12),new THREE.MeshStandardMaterial({color:0xff5a3c}));knob.position.y=.3;piv.add(knob);
+const base=new THREE.Mesh(new THREE.BoxGeometry(.12,.04,.12),dark);base.position.copy(piv.position);cp.add(base);
+
+// Əllər / kontrollerlər
+const skin=new THREE.MeshStandardMaterial({color:0xf0b894,roughness:.7});
+const st=[0,1].map(()=>({sel:false,prev:null,mode:null}));
+const hands=[],grips=[];
+[0,1].forEach(i=>{
+ const c=R.xr.getController(i),g=R.xr.getControllerGrip(i),h=R.xr.getHand(i);
+ c.addEventListener('selectstart',()=>st[i].sel=true);c.addEventListener('squeezestart',()=>st[i].sel=true);
+ const end=()=>{st[i].sel=false;st[i].mode=null;st[i].prev=null};c.addEventListener('selectend',end);c.addEventListener('squeezeend',end);
+ h.addEventListener('connected',()=>{for(const k in h.joints){const j=h.joints[k];j.add(new THREE.Mesh(new THREE.SphereGeometry(/tip/.test(k)?.009:.011,10,8),skin))}});
+ g.addEventListener('connected',e=>{if(e.data&&e.data.hand)return;const b=new THREE.Mesh(new THREE.BoxGeometry(.05,.05,.13),skin);g.add(b)});
+ dolly.add(c,g,h);hands.push(h);grips.push(g);
+});
+function grasp(i,v){const h=hands[i],t=h.joints&&h.joints['index-finger-tip'],th=h.joints&&h.joints['thumb-tip'];
+ if(t&&th&&t.visible){t.getWorldPosition(v);const w=new V3();th.getWorldPosition(w);v.add(w).multiplyScalar(.5)}else grips[i].getWorldPosition(v)}
+
+// Oyun vəziyyəti
+let speed=0,throttle=0,heading=0,score=0,best=0,frames=0,hudT=0,off=false,sT=0,room=null,lastN=-1,lastSeen=0,localS=null,stereo=false;
+const seen=new Map();
+function remote(){if(!room)return null;const k={s:0,g:0,b:0,c:0,hs:0,ps:0},now=performance.now();let any=0;
+ for(const p of room.peers()){const q=p.presence;if(p.isMe||!q||q.role!=='phone')continue;
+  let m=seen.get(p.peer);if(!m||m.n!==q.n){m={n:q.n,t:now};seen.set(p.peer,m)}
+  if(now-m.t>1500)continue;any=1;
+  if(q.part!=='f'&&q.s!=null){k.s=q.s;k.hs=1}
+  if(q.part!=='h'&&q.g!=null){k.g=q.g;k.b=q.b;k.c=q.c;k.ps=1}}
+ return any?k:null}
+const keys={};addEventListener('keydown',e=>keys[e.key.toLowerCase()]=1);addEventListener('keyup',e=>keys[e.key.toLowerCase()]=0);
+const Vp=new V3(),Tp=new V3(),clock=new THREE.Clock();
+function drawHud(){hx.fillStyle='#0b1018';hx.fillRect(0,0,512,256);hx.fillStyle='#fff';hx.textAlign='center';
+ hx.font='bold 120px sans-serif';hx.fillText(Math.round(speed*3.6),256,125);hx.font='30px sans-serif';hx.fillText('km/saat',256,165);
+ hx.fillStyle=off?'#ff5a3c':'#9fe870';hx.fillText('Xal: '+Math.floor(score)+'   Rekord: '+Math.floor(best),256,205);
+ hx.fillStyle='#2a3446';hx.fillRect(40,225,432,14);hx.fillStyle='#ff5a3c';hx.fillRect(40,225,432*throttle,14);ht.needsUpdate=true}
+function update(dt){
+ dolly.updateMatrixWorld(true);let d=0,n=0;
+ for(let i=0;i<2;i++){const s=st[i];if(!s.sel)continue;grasp(i,Vp);
+  stick.getWorldPosition(Tp);knob.getWorldPosition(Tp);
+  if(s.mode==='lever'||(!s.mode&&Vp.distanceTo(Tp)<.18)){s.mode='lever';throttle=clamp((.29-cp.worldToLocal(Vp.clone()).z)/.28,0,1);continue}
+  const p=tilt.worldToLocal(Vp.clone());
+  if(s.mode==='wheel'||(!s.mode&&Math.hypot(p.x,p.y)<.32&&Math.abs(p.z)<.15)){s.mode='wheel';const a=Math.atan2(p.y,p.x);
+   if(s.prev!==null){let q=a-s.prev;if(q>Math.PI)q-=2*Math.PI;if(q<-Math.PI)q+=2*Math.PI;d+=q;n++}s.prev=a}}
+ const rq=remote();let br=0,cl=0;
+ if(rq&&rq.ps){throttle+=(rq.g-throttle)*Math.min(1,dt*4);br=rq.b;cl=rq.c}
+ if(localS!==null)spin.rotation.z+=(-localS*2.6-spin.rotation.z)*Math.min(1,dt*12);
+ else if(rq&&rq.hs)spin.rotation.z+=(-rq.s*2.6-spin.rotation.z)*Math.min(1,dt*12);
+ else if(n)spin.rotation.z+=d/n;
+ else if(keys.a||keys.arrowleft)spin.rotation.z+=2*dt;else if(keys.d||keys.arrowright)spin.rotation.z-=2*dt;
+ else spin.rotation.z*=Math.exp(-4*dt);
+ spin.rotation.z=clamp(spin.rotation.z,-2.6,2.6);
+ if(keys.w||keys.arrowup)throttle=clamp(throttle+.8*dt,0,1);if(keys.s||keys.arrowdown)throttle=clamp(throttle-1.2*dt,0,1);
+ piv.rotation.x=.5-throttle;
+ const steer=-spin.rotation.z/2.6;
+ const dx=dolly.position.x-cx(dolly.position.z);off=Math.abs(dx)>6.5;
+ const target=cl>.5?0:throttle*55;speed+=(target-speed)*Math.min(1,dt*(target>speed?.6:1.2));speed=Math.max(0,speed-br*30*dt);
+ if(off){speed-=speed*.9*dt;if(speed>14)speed-=(speed-14)*dt*2}
+ heading+=-steer*1.2*Math.min(1,speed/6)/(1+speed/25)*dt;
+ dolly.rotation.y=heading;
+ dolly.position.x-=Math.sin(heading)*speed*dt;dolly.position.z-=Math.cos(heading)*speed*dt;
+ if(!off)score+=speed*dt*.1;else if(score>best)best=score;if(score>best)best=score;
+ const z=dolly.position.z;ground.position.set(dolly.position.x,-.02,z);
+ road(z+20);mid(z+20);kerb(z+20);
+ for(const t of trees)if(t.position.z>z+30){place(t,t.position.z-40*22)}
+ hudT+=dt;if(hudT>.08){hudT=0;drawHud()}
+ sT+=dt;if(room&&sT>.5){sT=0;room.presence({role:'game',score:Math.floor(score),kmh:Math.round(speed*3.6)})}
+}
+R.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05);
+ if(R.xr.isPresenting){frames++;if(frames===100){const v=new V3().setFromMatrixPosition(R.xr.getCamera(camera).matrixWorld);dolly.worldToLocal(v);cp.position.set(v.x,v.y-.38,v.z-.5)}}
+ update(dt);R.render(scene,camera)});
+
+// Giriş
+const ui=document.getElementById('ui'),vrB=document.getElementById('vr'),msg=document.getElementById('msg');
+if(navigator.xr)navigator.xr.isSessionSupported('immersive-vr').then(ok=>{vrB.disabled=!ok;if(!ok)msg.textContent='Bu cihazda VR dəstəklənmir. Quest brauzerində açın.'});
+else{vrB.disabled=true;msg.textContent='WebXR yoxdur. Quest brauzerində (HTTPS) açın.'}
+vrB.onclick=async()=>{try{const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','hand-tracking']});
+ R.xr.setReferenceSpaceType('local-floor');await R.xr.setSession(s);ui.hidden=true;frames=0;
+ s.addEventListener('end',()=>{ui.hidden=false;camera.position.set(0,1.2,0);cp.position.set(0,.8,-.5)})}catch(e){msg.textContent='VR başlamadı: '+e.message}};
+document.getElementById('pc').onclick=()=>{ui.hidden=true};
+window.claude&&claude.use&&claude.use('room').then(r=>{room=r}).catch(()=>{});
+document.getElementById('phb').onclick=()=>{location.hash='phone';location.reload()};
+if(location.hash==='#phone'){
+const E=i=>document.getElementById(i);
+R.setAnimationLoop(null);R.domElement.style.display='none';ui.hidden=true;E('ph').style.display='block';
+const v=E('v'),o=E('o'),ox=o.getContext('2d'),pc=document.createElement('canvas'),px=pc.getContext('2d',{willReadFrequently:true}),hint=E('hint');
+let step=0,cA=null,cB=null,cF=null,ref=0,ang=0,inv=false,cnt=0,D=null,pw=160,ph2=120,on=false,pv=[0,0,0],part='a';
+const hsv=(r,g,b)=>{r/=255;g/=255;b/=255;const m=Math.max(r,g,b),n=Math.min(r,g,b),d=m-n;let h=0;if(d){h=m===r?((g-b)/d)%6:m===g?(b-r)/d+2:(r-g)/d+4;h/=6;if(h<0)h+=1}return[h,m?d/m:0,m]};
+const hit=(c,r,g,b)=>{const p=hsv(r,g,b),dh=Math.abs(p[0]-c[0]);return Math.min(dh,1-dh)<.05&&p[1]>.3&&p[2]>.25};
+const tips=['','1/3 Boşqabın kənarındakı rəngli işarəyə toxunun','2/3 Boşqabın mərkəzindəki işarəyə toxunun','3/3 Ayaqqabı/corabın rənginə toxunun'];
+E('bcam').onclick=async()=>{try{v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:640,height:480},audio:false});await v.play();on=true;hint.textContent='Telefonu boşqab və ayaqlar görünəcək yerə qoyun, sonra «Rəngləri seç».'}catch(e){hint.textContent='Kamera açılmadı: '+e.message}};
+E('bcal').onclick=()=>{if(!on)return;step=part==='f'?3:1;hint.textContent=tips[step]};
+E('bpart').onclick=()=>{part=part==='a'?'f':part==='f'?'h':'a';E('bpart').textContent='Rejim: '+(part==='a'?'hamısı':part==='f'?'ayaq':'boşqab')};
+E('bvr').onclick=async()=>{if(!on){hint.textContent='Əvvəl kameranı açın';return}
+ try{if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}
+ try{await document.documentElement.requestFullscreen();if(screen.orientation)await screen.orientation.lock('landscape')}catch(e){}
+ stereo=true;E('ph').style.cssText='position:fixed;left:0;top:0;width:4px;opacity:.01;pointer-events:none;overflow:hidden';
+ R.domElement.style.display='block';R.setSize(innerWidth,innerHeight);camera.fov=85;
+ const vq=new THREE.Mesh(new THREE.PlaneGeometry(.4,.3),new THREE.MeshBasicMaterial({map:new THREE.VideoTexture(v),depthTest:false}));vq.position.set(0,-.48,-1);vq.renderOrder=9;camera.add(vq);
+ const zee=new V3(0,0,1),q1=new THREE.Quaternion(-Math.sqrt(.5),0,0,Math.sqrt(.5)),q0=new THREE.Quaternion(),eu=new THREE.Euler(),qq=new THREE.Quaternion();let yo=null;
+ addEventListener('deviceorientation',e=>{if(e.alpha==null)return;const o2=((screen.orientation?screen.orientation.angle:window.orientation)||0)*Math.PI/180;
+  eu.set(e.beta*Math.PI/180,e.alpha*Math.PI/180,e.gamma*Math.PI/180,'YXZ');qq.setFromEuler(eu);qq.multiply(q1);qq.multiply(q0.setFromAxisAngle(zee,-o2));
+  if(!yo){const y=new THREE.Euler().setFromQuaternion(qq,'YXZ').y;yo=new THREE.Quaternion().setFromAxisAngle(new V3(0,1,0),-y)}
+  camera.quaternion.copy(yo).multiply(qq)});
+ R.domElement.addEventListener('click',()=>{ref=ang});setTimeout(()=>{ref=ang},5000);
+ R.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05),w=innerWidth,h=innerHeight;update(dt);camera.aspect=w/2/h;camera.updateProjectionMatrix();R.setScissorTest(true);
+  for(let k=0;k<2;k++){const sg=k?1:-1;camera.translateX(sg*.032);R.setViewport(k*w/2,0,w/2,h);R.setScissor(k*w/2,0,w/2,h);R.render(scene,camera);camera.translateX(-sg*.032)}
+  R.setScissorTest(false)});
+};
+E('bzero').onclick=()=>{ref=ang};
+E('binv').onclick=()=>{inv=!inv;E('binv').textContent=inv?'Tərs ✓':'Tərs'};
+E('w').addEventListener('click',e=>{if(!step||!D)return;const rc=E('w').getBoundingClientRect(),x=Math.floor((e.clientX-rc.left)/rc.width*pw),y=Math.floor((e.clientY-rc.top)/rc.height*ph2);let a=0,b=0,c=0,k=0;
+ for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++){const X=clamp(x+i,0,pw-1),Y=clamp(y+j,0,ph2-1),q=(Y*pw+X)*4;a+=D[q];b+=D[q+1];c+=D[q+2];k++}
+ const col=hsv(a/k,b/k,c/k);if(step===1)cA=col;else if(step===2)cB=col;else cF=col;step++;
+ if(step>3||(part==='h'&&step===3)){step=0;hint.textContent='Boşqabı düz tutub «Sıfırla» basın'}else hint.textContent=tips[step]});
+setInterval(()=>{if(!on||!v.videoWidth)return;ph2=Math.round(pw*v.videoHeight/v.videoWidth);
+ if(pc.width!==pw||pc.height!==ph2){pc.width=pw;pc.height=ph2;o.width=pw;o.height=ph2}
+ px.drawImage(v,0,0,pw,ph2);D=px.getImageData(0,0,pw,ph2).data;
+ const y0=part==='h'?ph2:part==='f'?0:Math.floor(ph2*.62),c3=[0,0,0];let na=0,ax=0,ay=0,nb=0,bx=0,by=0;
+ if(cA||cB||cF)for(let y=0;y<ph2;y++)for(let x=0;x<pw;x++){const q=(y*pw+x)*4,r=D[q],g=D[q+1],b=D[q+2];
+  if(y<y0){if(cA&&hit(cA,r,g,b)){na++;ax+=x;ay+=y}else if(cB&&hit(cB,r,g,b)){nb++;bx+=x;by+=y}}
+  else if(cF&&hit(cF,r,g,b))c3[Math.min(2,Math.floor(x*3/pw))]++}
+ let s=0;
+ if(na>2&&nb>2){ang=Math.atan2(-(ay/na-by/nb),ax/na-bx/nb);let d=ang-ref;while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;s=clamp(d/(Math.PI*.75),-1,1)*(inv!==stereo?-1:1)}
+ const zp=(ph2-y0)*pw/3,val=c3.map(n=>clamp(n/zp/.1,0,1)),o3=inv?[val[2],val[1],val[0]]:val;
+ pv=pv.map((p,i)=>p*.4+o3[i]*.6);
+ if(stereo)localS=s;else if(room)room.presence({role:'phone',part,n:++cnt,s:part==='f'?null:+s.toFixed(3),g:part==='h'?null:+pv[0].toFixed(2),b:part==='h'?null:+pv[1].toFixed(2),c:part==='h'?null:+pv[2].toFixed(2)});
+ ox.clearRect(0,0,pw,ph2);ox.font='9px sans-serif';ox.textAlign='center';
+ const nm=inv?['Mufta','Əyləc','Qaz']:['Qaz','Əyləc','Mufta'];
+ if(part!=='h')for(let i=0;i<3;i++){ox.fillStyle='rgba(255,90,60,'+(.12+.55*val[i])+')';ox.fillRect(i*pw/3+1,y0,pw/3-2,ph2-y0-1);ox.fillStyle='#fff';ox.fillText(nm[i],(i+.5)*pw/3,y0+11)}
+ if(na>2){ox.fillStyle='#0f0';ox.fillRect(ax/na-2,ay/na-2,4,4)}
+ if(nb>2){ox.fillStyle='#0ff';ox.fillRect(bx/nb-2,by/nb-2,4,4)}
+ ox.fillStyle='#fff';ox.textAlign='left';ox.fillText('Sükan '+Math.round(s*100)+'%',3,10);
+ const gp=room&&room.peers().find(p=>!p.isMe&&p.presence&&p.presence.role==='game');
+ if(!step&&gp)hint.textContent='Xal: '+gp.presence.score+' · '+gp.presence.kmh+' km/saat';
+},66);
+}
+drawHud();
+</script>
+</body>
+</html>
